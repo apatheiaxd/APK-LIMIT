@@ -1,0 +1,58 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.apklimit'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.apklimit'
+        minSdk 26
+        targetSdk 36
+        versionCode 3
+        versionName '0.2.1'
+    }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // Release builds are unsigned unless a private signing key is supplied locally.
+    // Never commit the keystore or its passwords to source control.
+    signingConfigs {
+        release {
+            def ksPath = System.getenv('APK_LIMIT_KEYSTORE_PATH')
+            if (ksPath != null && !ksPath.trim().isEmpty()) {
+                storeFile file(ksPath)
+                storePassword System.getenv('APK_LIMIT_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('APK_LIMIT_KEY_ALIAS')
+                keyPassword System.getenv('APK_LIMIT_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        debug {
+            applicationIdSuffix '.debug'
+            versionNameSuffix '-debug'
+        }
+        release {
+            minifyEnabled false
+            shrinkResources false
+            if (System.getenv('APK_LIMIT_KEYSTORE_PATH') != null) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+}
+
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}

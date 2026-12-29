@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">APK Limit</string>
+    <string name="monitor_notification_title">APK Limit aktif</string>
+    <string name="monitor_notification_text">Memantau aplikasi terpilih secara lokal</string>
+</resources>
