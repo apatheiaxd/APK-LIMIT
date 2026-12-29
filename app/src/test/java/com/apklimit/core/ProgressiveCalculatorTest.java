@@ -8,8 +8,7 @@ public class ProgressiveCalculatorTest {
 
     @Test
     public void twentyMinuteSessionProducesThirtyFiveWeightedMinutes() {
-        assertEquals(35L * MIN,
-            ProgressiveCalculator.weightedDurationMs(0L, 20L * MIN));
+        assertEquals(35L * MIN, ProgressiveCalculator.weightedDurationMs(0L, 20L * MIN));
     }
 
     @Test
@@ -24,5 +23,30 @@ public class ProgressiveCalculatorTest {
     public void partialSegmentKeepsCorrectMultiplier() {
         assertEquals(7L * MIN + 30_000L,
             ProgressiveCalculator.weightedDurationMs(5L * MIN, 5L * MIN));
+    }
+
+    @Test
+    public void crossingBoundarySplitsContributionAtExactBoundary() {
+        assertEquals(2L * MIN + 30_000L,
+            ProgressiveCalculator.weightedDurationMs(4L * MIN, 2L * MIN));
+    }
+
+    @Test
+    public void continuationUsesExistingStreakTier() {
+        long first = ProgressiveCalculator.weightedDurationMs(0L, 7L * MIN);
+        long second = ProgressiveCalculator.weightedDurationMs(7L * MIN, 3L * MIN);
+        assertEquals(12L * MIN + 30_000L, first + second);
+    }
+
+    @Test
+    public void zeroOrNegativeAddedTimeDoesNotAddUsage() {
+        assertEquals(0L, ProgressiveCalculator.weightedDurationMs(0L, 0L));
+        assertEquals(0L, ProgressiveCalculator.weightedDurationMs(0L, -MIN));
+    }
+
+    @Test
+    public void negativeStreakIsTreatedAsZero() {
+        assertEquals(5L * MIN,
+            ProgressiveCalculator.weightedDurationMs(-MIN, 5L * MIN));
     }
 }

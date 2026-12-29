@@ -1,4 +1,4 @@
-# APK Limit v0.2.1 (Redmi Note 14 / HyperOS build)
+# APK Limit v0.6.0 — Aurora (Redmi Note 14 / HyperOS)
 
 APK Limit is a local-first Android app-usage limiter. This revision removes the Accessibility Service dependency from v0.1.0 and uses the narrower Android Usage Access event API plus an explicitly granted app-overlay window. No network permission, analytics SDK, account, or data upload is included.
 
@@ -12,7 +12,11 @@ APK Limit is a local-first Android app-usage limiter. This revision removes the 
 - The service is not exported and declares the Android 14+ `specialUse` foreground-service subtype transparently.
 - Excluded system Settings, System UI, phone/dialer, permission controller, package installer, and the current Home launcher from the app-selection list to reduce accidental self-lockout.
 - Added receiver handling for device time/date/time-zone changes so the next weekly reset is recalculated in the device's local time zone.
-- Bumped version to 0.2.1; the application ID remains `com.apklimit` for release builds.
+- Updated to v0.6.0 (`versionCode=7`); the application ID remains `com.apklimit` for release builds.
+- Added an Aurora-inspired indigo/violet gradient treatment to the main interface.
+- Made the floating status pill expandable/collapsible on tap, dashboard-launchable on long-press, and positioned it below system bars/display cutouts on Android 11+.
+- Capped accepted weekly weighted contributions at the configured allowance to prevent the stored weekly total and per-app contribution from exceeding the hard limit.
+- Extracted per-tick cycle and weekly accounting into `UsageAccounting`, added regression tests, dashboard quick navigation, and a weekly contribution breakdown by app.
 
 ## Accounting behavior
 
@@ -118,7 +122,7 @@ MIT. See [LICENSE](LICENSE).
 
 ## Update note from v0.1.0
 
-The previous prototype used Accessibility Service. Version 0.2.1 no longer uses that service and changes the monitoring permissions. If a previously installed v0.1.0 release/debug package has a different signing certificate, Android will not accept this as an in-place update. Uninstalling the older package may erase its private settings; export/migration of prior app data is not implemented.
+The previous prototype used Accessibility Service. Version 0.3.0 no longer uses that service and changes the monitoring permissions. If a previously installed v0.1.0 release/debug package has a different signing certificate, Android will not accept this as an in-place update. Uninstalling the older package may erase its private settings; export/migration of prior app data is not implemented.
 
 ## Local build toolchain
 
@@ -135,3 +139,24 @@ gradle --no-daemon testDebugUnitTest assembleDebug
 GitHub Actions uses its own hosted runner and provisions the same JDK and
 Gradle versions independently; it does not use the developer laptop's local
 installation.
+
+
+## Version history and current development status
+
+This is an incremental development checkpoint, not a release-ready build. See [the v0.6.0 development status](docs/DEVELOPMENT-STATUS-v0.6.0.md) and [the second audit](docs/AUDIT-AND-IMPLEMENTATION-v0.6.0.md) for implementation details and remaining limitations. Session history is now implemented locally; full Android build, device validation, overlay dragging/docking, and repository CI verification remain outstanding.
+
+
+## v0.8.0 — onboarding and maintenance
+
+- Added a dependency-free, first-run Tour Guide with eight short steps.
+- Added a Panduan entry to dashboard quick navigation; users can reopen the guide.
+- Removed unused store APIs that had no callers in application or test source.
+- Updated dashboard version label and GitHub Actions artifact names.
+- Android Studio is optional; GitHub Actions remains the recommended build path.
+
+The tour explains the dashboard and permissions. Android Settings screens are intentionally not controlled by the tour.
+
+
+## Current development status
+
+See [v0.8.1 development status](docs/DEVELOPMENT-STATUS-v0.8.1.md). Android build and device validation have not yet been performed for this source package.

@@ -28,11 +28,11 @@ public final class AppUsageState {
     public static AppUsageState fromJson(JSONObject o) {
         AppUsageState s = new AppUsageState();
         if (o == null) return s;
-        s.cycleActualMs = o.optLong("cycleActualMs", 0L);
-        s.streakMs = o.optLong("streakMs", 0L);
-        s.lastUseEndWallMs = o.optLong("lastUseEndWallMs", 0L);
-        s.weeklyContributionMs = o.optLong("weeklyContributionMs", 0L);
-        s.cycleCompletedWallMs = o.optLong("cycleCompletedWallMs", 0L);
+        s.cycleActualMs = Math.max(0L, o.optLong("cycleActualMs", 0L));
+        s.streakMs = Math.max(0L, o.optLong("streakMs", 0L));
+        s.lastUseEndWallMs = Math.max(0L, o.optLong("lastUseEndWallMs", 0L));
+        s.weeklyContributionMs = Math.max(0L, o.optLong("weeklyContributionMs", 0L));
+        s.cycleCompletedWallMs = Math.max(0L, o.optLong("cycleCompletedWallMs", 0L));
         s.waitingForReopen = o.optBoolean("waitingForReopen", false);
         s.leftAfterCycle = o.optBoolean("leftAfterCycle", false);
         return s;

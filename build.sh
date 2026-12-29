@@ -2,11 +2,11 @@
 set -euo pipefail
 
 if ! command -v gradle >/dev/null 2>&1; then
-  echo "Gradle 8.13 is required. Open the project in Android Studio or install Gradle." >&2
+  echo "Gradle 8.13 is required. Android Studio is optional; use GitHub Actions if Gradle is not installed." >&2
   exit 1
 fi
 
-gradle --no-daemon assembleDebug
+gradle --no-daemon testDebugUnitTest assembleDebug
 if [[ -n "${APK_LIMIT_KEYSTORE_PATH:-}" ]]; then
   gradle --no-daemon assembleRelease
 else

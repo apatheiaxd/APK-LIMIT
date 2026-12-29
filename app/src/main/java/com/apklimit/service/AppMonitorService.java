@@ -32,6 +32,7 @@ import com.apklimit.MainActivity;
 import com.apklimit.core.AppLimitStore;
 import com.apklimit.core.AppUsageState;
 import com.apklimit.core.ProgressiveCalculator;
+import com.apklimit.core.UsageAccounting;
 
 import java.util.Set;
 
@@ -53,9 +54,15 @@ public class AppMonitorService extends Service {
     private long lastQueryWall = 0L;
     private long lastTickElapsed = 0L;
     private long lastPersistElapsed = 0L;
+    private long activeSessionStartWallMs = 0L;
+    private long activeSessionActualMs = 0L;
+    private long activeSessionWeightedMs = 0L;
 
     private LinearLayout islandView;
     private TextView islandText;
+    private TextView islandDetail;
+    private String islandDetailText = "Ketuk untuk ringkas • Tekan lama untuk membuka dashboard";
+    private boolean islandExpanded = false;
     private boolean islandAdded = false;
     private LinearLayout lockOverlay;
     private TextView lockAppText;
@@ -64,6 +71,7 @@ public class AppMonitorService extends Service {
     private boolean lockOverlayAdded = false;
     private String blockedPackage = null;
     private BroadcastReceiver screenReceiver;
+    private final ForegroundEventDeduplicator eventDeduplicator = new ForegroundEventDeduplicator(256);
 
     private final Runnable ticker = new Runnable() {
         @Override public void run() {
@@ -99,6 +107,18 @@ public class AppMonitorService extends Service {
         running = true;
         lastQueryWall = Math.max(0L, System.currentTimeMillis() - 10L * 60L * 1000L);
         detectedForegroundPackage = readForegroundPackage(lastQueryWall, System.currentTimeMillis());
+        org.json.JSONObject checkpoint = AppLimitStore.getActiveSession(this);
+        if (checkpoint != null) {
+            String checkpointPackage = checkpoint.optString("packageName", "");
+            boolean sameForeground = detectedForegroundPackage != null
+                && detectedForegroundPackage.equals(checkpointPackage);
+            boolean stillSelected = AppLimitStore.getSelectedPackages(this).contains(checkpointPackage);
+            // A checkpoint cannot be resumed when its package is no longer selected,
+            // the foreground cannot be confirmed, or the shared budget is already locked.
+            if (!sameForeground || !stillSelected || AppLimitStore.isWeeklyLocked(this)) {
+                AppLimitStore.recoverOrphanedSession(this);
+            }
+        }
         lastTickElapsed = SystemClock.elapsedRealtime();
         handler.removeCallbacks(ticker);
         handler.post(ticker);
@@ -162,6 +182,8 @@ public class AppMonitorService extends Service {
                 if (intent == null) return;
                 String action = intent.getAction();
                 if (Intent.ACTION_SCREEN_OFF.equals(action)) {
+                    // Account the last measured interval while the display was interactive.
+                    tickUsage();
                     pauseActivePackage();
                     detectedForegroundPackage = null;
                 } else if (Intent.ACTION_SCREEN_ON.equals(action) || Intent.ACTION_USER_PRESENT.equals(action)) {
@@ -174,7 +196,7 @@ public class AppMonitorService extends Service {
         filter.addAction(Intent.ACTION_SCREEN_ON);
         filter.addAction(Intent.ACTION_USER_PRESENT);
         if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(screenReceiver, filter, Context.RECEIVER_EXPORTED);
+            registerReceiver(screenReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         } else {
             registerReceiver(screenReceiver, filter);
         }
@@ -196,6 +218,9 @@ public class AppMonitorService extends Service {
         }
 
         long nowWall = System.currentTimeMillis();
+        // UsageEvents timestamps use wall-clock time. If the user changes the clock
+        // backwards, discard the old dedupe watermark so fresh events are not blocked.
+        if (lastQueryWall > 0L && nowWall < lastQueryWall) eventDeduplicator.reset();
         long queryStart = lastQueryWall > 0L ? Math.max(0L, lastQueryWall - 1000L)
             : Math.max(0L, nowWall - 60_000L);
         detectedForegroundPackage = readForegroundPackage(queryStart, nowWall,
@@ -203,9 +228,18 @@ public class AppMonitorService extends Service {
         lastQueryWall = nowWall;
 
         if (detectedForegroundPackage != null) {
+            // Attribute the final interval to the app that was foreground before the
+            // transition; otherwise it would be lost when switchForeground resets the tick.
+            if (activePackage != null && !detectedForegroundPackage.equals(activePackage)) {
+                tickUsage();
+            }
             switchForeground(detectedForegroundPackage);
         } else if (activePackage != null) {
+            // Close the last measured foreground interval before pausing the session.
+            tickUsage();
             pauseActivePackage();
+        } else {
+            tickUsage();
         }
 
         tickUsage();
@@ -231,6 +265,7 @@ public class AppMonitorService extends Service {
             String pkg = event.getPackageName();
             if (pkg == null || pkg.isEmpty()) continue;
             int type = event.getEventType();
+            if (!eventDeduplicator.shouldProcess(event.getTimeStamp(), pkg, type)) continue;
             if (isForegroundEvent(type)) {
                 foreground = pkg;
             } else if (isBackgroundEvent(type) && pkg.equals(foreground)) {
@@ -289,11 +324,12 @@ public class AppMonitorService extends Service {
         long nowWall = System.currentTimeMillis();
         long nowElapsed = SystemClock.elapsedRealtime();
 
-        if (activePackage != null && AppLimitStore.getSelectedPackages(this).contains(activePackage)) {
+        if (activePackage != null) {
             AppUsageState previous = AppLimitStore.getState(this, activePackage);
             previous.lastUseEndWallMs = nowWall;
             if (previous.waitingForReopen) previous.leftAfterCycle = true;
             AppLimitStore.saveState(this, activePackage, previous);
+            finishActiveSession(nowWall);
         }
 
         activePackage = null;
@@ -314,6 +350,19 @@ public class AppMonitorService extends Service {
         if (lockOverlayAdded) hideLockOverlay();
 
         AppUsageState state = AppLimitStore.getState(this, packageName);
+        if (activeSessionStartWallMs == 0L) {
+            org.json.JSONObject checkpoint = AppLimitStore.getActiveSession(this);
+            if (checkpoint != null) {
+                String checkpointPackage = checkpoint.optString("packageName", "");
+                if (packageName.equals(checkpointPackage)) {
+                    activeSessionStartWallMs = checkpoint.optLong("startWallMs", nowWall);
+                    activeSessionActualMs = Math.max(0L, checkpoint.optLong("actualMs", 0L));
+                    activeSessionWeightedMs = Math.max(0L, checkpoint.optLong("weightedMs", 0L));
+                } else {
+                    AppLimitStore.recoverOrphanedSession(this);
+                }
+            }
+        }
         if (state.waitingForReopen) {
             boolean reopened = state.leftAfterCycle
                 || hasLeaveAndReopenEvent(packageName, state.cycleCompletedWallMs);
@@ -330,6 +379,11 @@ public class AppMonitorService extends Service {
         }
         AppLimitStore.saveState(this, packageName, state);
         activePackage = packageName;
+        if (activeSessionStartWallMs == 0L) {
+            activeSessionStartWallMs = nowWall;
+            activeSessionActualMs = 0L;
+            activeSessionWeightedMs = 0L;
+        }
         lastTickElapsed = nowElapsed;
         lastPersistElapsed = nowElapsed;
         updateIsland(state);
@@ -342,6 +396,7 @@ public class AppMonitorService extends Service {
             AppUsageState lockedState = AppLimitStore.getState(this, blocked);
             lockedState.lastUseEndWallMs = System.currentTimeMillis();
             AppLimitStore.saveState(this, blocked, lockedState);
+            finishActiveSession(System.currentTimeMillis());
             activePackage = null;
             showLock(blocked);
             return;
@@ -362,28 +417,22 @@ public class AppMonitorService extends Service {
             return;
         }
 
-        long remainingInCycle = Math.max(0L, AppLimitStore.CYCLE_LIMIT_MS - state.cycleActualMs);
-        long countedActual = Math.min(elapsed, remainingInCycle);
-        if (countedActual <= 0L) {
-            state.cycleActualMs = 0L;
-            state.streakMs = 0L;
-            state.waitingForReopen = true;
-            AppLimitStore.saveState(this, activePackage, state);
+        UsageAccounting.Result accounting = AppLimitStore.applyUsageTick(
+            this, activePackage, state, elapsed);
+        if (accounting.countedActualMs <= 0L) {
+            if (accounting.cycleCompleted) {
+                state.cycleCompletedWallMs = System.currentTimeMillis();
+                AppLimitStore.saveState(this, activePackage, state);
+            }
             updateIsland(state);
             return;
         }
-
-        long weighted = ProgressiveCalculator.weightedDurationMs(state.streakMs, countedActual);
-        state.cycleActualMs += countedActual;
-        state.streakMs += countedActual;
         state.lastUseEndWallMs = System.currentTimeMillis();
-        AppLimitStore.addWeeklyUsage(this, activePackage, weighted, state);
-
-        if (state.cycleActualMs >= AppLimitStore.CYCLE_LIMIT_MS) {
-            state.cycleActualMs = 0L;
-            state.streakMs = 0L;
-            state.waitingForReopen = true;
-            state.leftAfterCycle = false;
+        activeSessionActualMs += accounting.countedActualMs;
+        activeSessionWeightedMs += accounting.acceptedWeightedMs;
+        AppLimitStore.saveActiveSession(this, activePackage, activeSessionStartWallMs,
+            activeSessionActualMs, activeSessionWeightedMs);
+        if (accounting.cycleCompleted) {
             state.cycleCompletedWallMs = System.currentTimeMillis();
             AppLimitStore.saveState(this, activePackage, state);
         }
@@ -393,6 +442,7 @@ public class AppMonitorService extends Service {
             AppUsageState lockedState = AppLimitStore.getState(this, blocked);
             lockedState.lastUseEndWallMs = System.currentTimeMillis();
             AppLimitStore.saveState(this, blocked, lockedState);
+            finishActiveSession(System.currentTimeMillis());
             activePackage = null;
             showIslandText("APK LIMIT  •  TERKUNCI MINGGUAN");
             showLock(blocked);
@@ -412,10 +462,24 @@ public class AppMonitorService extends Service {
             state.lastUseEndWallMs = System.currentTimeMillis();
             if (state.waitingForReopen) state.leftAfterCycle = true;
             AppLimitStore.saveState(this, activePackage, state);
+            finishActiveSession(System.currentTimeMillis());
             activePackage = null;
             lastTickElapsed = 0L;
             hideIsland();
         }
+    }
+
+    private void finishActiveSession(long endWallMs) {
+        if (activePackage != null && activeSessionStartWallMs > 0L
+                && activeSessionActualMs > 0L) {
+            AppLimitStore.recordSession(this, activePackage, activeSessionStartWallMs,
+                Math.max(activeSessionStartWallMs, endWallMs), activeSessionActualMs,
+                activeSessionWeightedMs);
+        }
+        AppLimitStore.clearActiveSession(this);
+        activeSessionStartWallMs = 0L;
+        activeSessionActualMs = 0L;
+        activeSessionWeightedMs = 0L;
     }
 
     private void showLock(String packageName) {
@@ -548,6 +612,7 @@ public class AppMonitorService extends Service {
     private void updateIsland(AppUsageState state) {
         if (activePackage == null || state == null) return;
         if (state.waitingForReopen) {
+            islandDetailText = "Siklus 5 jam selesai. Keluar lalu buka kembali aplikasi untuk siklus baru.";
             showIslandText(appLabel(activePackage) + "  •  SIKLUS SELESAI  •  BUKA ULANG");
             return;
         }
@@ -558,6 +623,9 @@ public class AppMonitorService extends Service {
         String text = label + "  •  " + AppLimitStore.formatShortDuration(remaining)
             + "  •  " + String.format(java.util.Locale.US, "%.1fx", multiplier)
             + "  •  " + AppLimitStore.formatDuration(weeklyRemaining) + " left";
+        islandDetailText = "Siklus tersisa " + AppLimitStore.formatDuration(remaining)
+            + " • Multiplier " + String.format(java.util.Locale.US, "%.1fx", multiplier)
+            + " • Kuota mingguan " + AppLimitStore.formatDuration(weeklyRemaining);
         showIslandText(text);
     }
 
@@ -574,6 +642,10 @@ public class AppMonitorService extends Service {
         if (windowManager == null) return;
         if (islandView == null) createIsland();
         islandText.setText(text);
+        if (islandDetail != null) {
+            islandDetail.setVisibility(islandExpanded ? android.view.View.VISIBLE : android.view.View.GONE);
+            islandDetail.setText(islandExpanded ? islandDetailText : "");
+        }
         if (!islandAdded) {
             try {
                 windowManager.addView(islandView, islandParams());
@@ -584,13 +656,13 @@ public class AppMonitorService extends Service {
 
     private void createIsland() {
         islandView = new LinearLayout(this);
-        islandView.setOrientation(LinearLayout.HORIZONTAL);
+        islandView.setOrientation(LinearLayout.VERTICAL);
         islandView.setGravity(Gravity.CENTER);
-        islandView.setPadding(dp(16), dp(9), dp(16), dp(9));
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(0xF0181722);
-        bg.setCornerRadius(dp(30));
-        bg.setStroke(dp(1), 0xFF6D5AA8);
+        islandView.setPadding(dp(18), dp(12), dp(18), dp(12));
+        GradientDrawable bg = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            new int[]{0xF51C1930, 0xF5122030, 0xF51B1730});
+        bg.setCornerRadius(dp(28));
+        bg.setStroke(dp(1), 0xFF8B72D8);
         islandView.setBackground(bg);
         islandText = new TextView(this);
         islandText.setTextColor(0xFFFFFFFF);
@@ -598,8 +670,37 @@ public class AppMonitorService extends Service {
         islandText.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         islandText.setSingleLine(true);
         islandText.setMaxEms(27);
-        islandView.addView(islandText, new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        islandText.setGravity(Gravity.CENTER);
+        islandDetail = new TextView(this);
+        islandDetail.setTextColor(0xFFB9B1D8);
+        islandDetail.setTextSize(9.5f);
+        islandDetail.setMaxWidth(dp(300));
+        islandDetail.setMaxLines(2);
+        islandDetail.setGravity(Gravity.CENTER);
+        islandDetail.setVisibility(android.view.View.GONE);
+        LinearLayout.LayoutParams detailLp = new LinearLayout.LayoutParams(-2, -2);
+        detailLp.topMargin = dp(4);
+        islandView.addView(islandText, new LinearLayout.LayoutParams(-2, -2));
+        islandView.addView(islandDetail, detailLp);
+        islandView.setClickable(true);
+        islandView.setFocusable(false);
+        islandView.setOnClickListener(v -> {
+            islandExpanded = !islandExpanded;
+            if (islandDetail != null) {
+                islandDetail.setText(islandExpanded ? islandDetailText : "");
+                islandDetail.setVisibility(islandExpanded ? android.view.View.VISIBLE : android.view.View.GONE);
+            }
+            if (islandAdded) {
+                try { windowManager.updateViewLayout(islandView, islandParams()); }
+                catch (Exception ignored) { }
+            }
+        });
+        islandView.setOnLongClickListener(v -> {
+            Intent open = new Intent(this, MainActivity.class);
+            open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            try { startActivity(open); } catch (Exception ignored) { }
+            return true;
+        });
     }
 
     private WindowManager.LayoutParams islandParams() {
@@ -608,12 +709,23 @@ public class AppMonitorService extends Service {
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT);
         p.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-        p.y = dp(8);
+        p.y = safeTopInset() + dp(8);
         return p;
+    }
+
+
+    private int safeTopInset() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                android.view.WindowInsets insets = windowManager.getCurrentWindowMetrics().getWindowInsets();
+                return insets.getInsets(android.view.WindowInsets.Type.systemBars()
+                    | android.view.WindowInsets.Type.displayCutout()).top;
+            } catch (Exception ignored) { }
+        }
+        return 0;
     }
 
     private void hideIsland() {
@@ -621,6 +733,7 @@ public class AppMonitorService extends Service {
             try { windowManager.removeView(islandView); } catch (Exception ignored) { }
         }
         islandAdded = false;
+        islandExpanded = false;
     }
 
     private int dp(float value) {
@@ -639,10 +752,25 @@ public class AppMonitorService extends Service {
             screenReceiver = null;
         }
         if (activePackage != null) {
+            // Only account the final interval if Android still confirms the same app
+            // as foreground. This avoids charging time to a stale package when the
+            // service is destroyed between two polling cycles.
+            PowerManager power = (PowerManager) getSystemService(POWER_SERVICE);
+            if (power != null && power.isInteractive()) {
+                long nowWall = System.currentTimeMillis();
+                long from = lastQueryWall > 0L ? Math.max(0L, lastQueryWall - 1000L)
+                    : Math.max(0L, nowWall - 10_000L);
+                String finalForeground = readForegroundPackage(from, nowWall, detectedForegroundPackage);
+                if (activePackage.equals(finalForeground)) tickUsage();
+            }
+        }
+        if (activePackage != null) {
             AppUsageState state = AppLimitStore.getState(this, activePackage);
             state.lastUseEndWallMs = System.currentTimeMillis();
             if (state.waitingForReopen) state.leftAfterCycle = true;
             AppLimitStore.saveState(this, activePackage, state);
+            finishActiveSession(System.currentTimeMillis());
+            activePackage = null;
         }
         hideIsland();
         hideLockOverlay();

@@ -3,7 +3,7 @@
 ## Platform target
 
 - Package: `com.apklimit`
-- Version: `0.2.1` (`versionCode=3`)
+- Version: `0.3.0` (`versionCode=4`)
 - `minSdk=26`, `targetSdk=36`, `compileSdk=36`
 - Device test target: Redmi Note 14 family with Xiaomi HyperOS
 - Local-first; no account, analytics, network permission, or data upload
@@ -39,6 +39,12 @@
 - No `INTERNET`, `QUERY_ALL_PACKAGES`, SMS, contacts, call-log, or notification-listener permissions.
 - App selection filters known critical system packages and currently resolvable Home launchers to reduce accidental device lockout.
 
+## v0.3.0 implementation notes
+
+- The shared weekly budget accepts only the remaining weighted allowance; stored usage and per-app contributions cannot exceed the configured cap.
+- The status pill is touchable and opens the dashboard. Its vertical offset accounts for the display-cutout safe inset on Android 11+; OEM-specific overlay placement still requires device validation.
+- The dashboard uses an Aurora-inspired indigo/violet gradient palette.
+
 ## HyperOS considerations
 
 - The user may need to enable Background autostart for APK Limit.
@@ -53,3 +59,10 @@
 - `TYPE_APPLICATION_OVERLAY` cannot cover every protected system surface and can be revoked by the user.
 - The device owner can revoke special access, force-stop/uninstall the app, use Safe Mode, or otherwise bypass a regular app lock. This is not a kiosk/device-owner product.
 - The build cannot be represented as Play Protect-approved. Play Protect independently scans sideloaded APKs; a code or permission redesign does not guarantee approval.
+
+## v0.6.0 reliability additions
+
+- The monitor accounts the last measured interval before pausing on screen-off.
+- In-progress session counters are checkpointed locally and reconciled after service restart.
+- Per-app state and global weekly usage are written together for each accounting tick.
+- Session checkpoint recovery never fabricates usage during service downtime.

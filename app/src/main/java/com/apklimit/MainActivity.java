@@ -22,6 +22,7 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -34,6 +35,7 @@ import com.apklimit.core.AppUsageState;
 import com.apklimit.core.ProgressiveCalculator;
 import com.apklimit.service.AppMonitorService;
 import com.apklimit.service.WeeklyResetReceiver;
+import com.apklimit.ui.TourGuide;
 
 import java.util.ArrayList;
 import java.util.Calendar;
@@ -52,6 +54,14 @@ public class MainActivity extends Activity {
     private static final int WHITE = Color.WHITE;
 
     private LinearLayout content;
+    private ScrollView mainScroll;
+    private LinearLayout weeklyCardView;
+    private LinearLayout analyticsCardView;
+    private LinearLayout historyCardView;
+    private LinearLayout monitorCardView;
+    private LinearLayout settingsCardView;
+    private LinearLayout appPickerCardView;
+    private LinearLayout usageCardView;
     private EditText weeklyHours;
     private Spinner resetDay;
     private Button resetTimeButton;
@@ -67,6 +77,9 @@ public class MainActivity extends Activity {
         resetMinute = AppLimitStore.getResetMinute(this);
         WeeklyResetReceiver.scheduleNext(this);
         render();
+        if (TourGuide.shouldShow(this)) {
+            getWindow().getDecorView().post(() -> TourGuide.show(this));
+        }
     }
 
     @Override
@@ -78,8 +91,11 @@ public class MainActivity extends Activity {
     private void render() {
         selected = AppLimitStore.getSelectedPackages(this);
         ScrollView scroll = new ScrollView(this);
+        mainScroll = scroll;
         scroll.setFillViewport(true);
-        scroll.setBackgroundColor(BG);
+        GradientDrawable aurora = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            new int[]{0xFF090F22, 0xFF17152F, 0xFF101C32, 0xFF0B1020});
+        scroll.setBackground(aurora);
         if (Build.VERSION.SDK_INT >= 30) {
             scroll.setOnApplyWindowInsetsListener((v, insets) -> {
                 Insets bars = insets.getInsets(WindowInsets.Type.systemBars());
@@ -100,6 +116,7 @@ public class MainActivity extends Activity {
         eyebrow.setLetterSpacing(0.14f);
         content.addView(eyebrow);
         TextView title = text("APK Limit", 32, WHITE, true);
+        title.setShadowLayer(dp(18), 0f, 0f, 0x887C5CDC);
         LinearLayout.LayoutParams titleLp = wrap();
         titleLp.topMargin = dp(4);
         content.addView(title, titleLp);
@@ -107,18 +124,67 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams subLp = wrap();
         subLp.topMargin = dp(5);
         content.addView(subtitle, subLp);
+        addQuickNavigation();
 
         addWeeklyCard();
+        addAnalyticsCard();
+        addHistoryCard();
         addMonitorCard();
         addWeeklySettings();
         addAppPicker();
         addSelectedUsage();
 
-        TextView footer = text("v0.2.1 • Local-first • No account required", 11, MUTED, false);
+        TextView footer = text("v0.7.0 • AURORA • Local-first", 11, MUTED, false);
         footer.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams footerLp = wrap();
         footerLp.topMargin = dp(24);
         content.addView(footer, footerLp);
+    }
+
+    private void addQuickNavigation() {
+        LinearLayout rail = horizontal();
+        rail.setGravity(Gravity.CENTER_VERTICAL);
+        String[] labels = {"Ringkasan", "Analitik", "Riwayat", "Monitoring", "Pengaturan", "Aplikasi", "Siklus", "Panduan"};
+        int[] targets = {0, 1, 2, 3, 4, 5, 6, 7};
+        for (int i = 0; i < labels.length; i++) {
+            final int target = targets[i];
+            TextView chip = text(labels[i], 11, WHITE, true);
+            chip.setGravity(Gravity.CENTER);
+            chip.setPadding(dp(12), dp(9), dp(12), dp(9));
+            chip.setBackground(roundBg(0xFF24213D, 0x665F55A0, 18));
+            chip.setClickable(true);
+            chip.setFocusable(true);
+            chip.setOnClickListener(v -> {
+                if (target == 7) TourGuide.show(this);
+                else scrollToSection(target);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+            lp.rightMargin = dp(7);
+            rail.addView(chip, lp);
+        }
+        HorizontalScrollView navScroll = new HorizontalScrollView(this);
+        navScroll.setHorizontalScrollBarEnabled(false);
+        navScroll.addView(rail, new HorizontalScrollView.LayoutParams(-2, -2));
+        LinearLayout.LayoutParams railLp = wrap();
+        railLp.topMargin = dp(18);
+        content.addView(navScroll, railLp);
+    }
+
+    private void scrollToSection(int target) {
+        View destination;
+        switch (target) {
+            case 1: destination = analyticsCardView; break;
+            case 2: destination = historyCardView; break;
+            case 3: destination = monitorCardView; break;
+            case 4: destination = settingsCardView; break;
+            case 5: destination = appPickerCardView; break;
+            case 6: destination = usageCardView; break;
+            default: destination = weeklyCardView;
+        }
+        if (destination != null && mainScroll != null) {
+            mainScroll.post(() -> mainScroll.smoothScrollTo(0,
+                Math.max(0, destination.getTop() - dp(12))));
+        }
     }
 
     private void addWeeklyCard() {
@@ -159,6 +225,105 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams resetLp = wrap();
         resetLp.topMargin = dp(8);
         card.addView(reset, resetLp);
+        weeklyCardView = card;
+        addCardToContent(card);
+    }
+
+    private void addAnalyticsCard() {
+        LinearLayout card = card();
+        addSectionLabel(card, "WEEKLY CONTRIBUTION ANALYTICS");
+        long weeklyUsed = AppLimitStore.getWeeklyUsedMs(this);
+        long weeklyLimit = Math.max(1L, AppLimitStore.getWeeklyLimitMs(this));
+        TextView total = text("Total kontribusi tertimbang: "
+            + AppLimitStore.formatDuration(weeklyUsed), 16, WHITE, true);
+        card.addView(total);
+        TextView explanation = text("Kontribusi menggabungkan penggunaan semua aplikasi terpilih setelah multiplier progresif.",
+            11, MUTED, false);
+        LinearLayout.LayoutParams ep = wrap(); ep.topMargin = dp(5); card.addView(explanation, ep);
+
+        List<ResolveInfo> apps = getLaunchableApps();
+        boolean hasContribution = false;
+        for (ResolveInfo info : apps) {
+            String pkg = info.activityInfo.packageName;
+            if (!selected.contains(pkg)) continue;
+            AppUsageState state = AppLimitStore.getState(this, pkg);
+            if (state.weeklyContributionMs <= 0L) continue;
+            hasContribution = true;
+            LinearLayout row = horizontal();
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            TextView app = text(info.loadLabel(getPackageManager()).toString(), 12, WHITE, true);
+            row.addView(app, new LinearLayout.LayoutParams(0, -2, 1f));
+            TextView amount = text(AppLimitStore.formatDuration(state.weeklyContributionMs), 11, MUTED, false);
+            row.addView(amount);
+            LinearLayout.LayoutParams rowLp = wrap(); rowLp.topMargin = dp(13); card.addView(row, rowLp);
+            ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+            bar.setMax(1000);
+            bar.setProgress((int)Math.min(1000L, state.weeklyContributionMs * 1000L / weeklyLimit));
+            bar.setProgressTintList(android.content.res.ColorStateList.valueOf(PURPLE));
+            bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF343950));
+            LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(-1, dp(6));
+            barLp.topMargin = dp(5); card.addView(bar, barLp);
+        }
+        if (!hasContribution) {
+            TextView empty = text("Belum ada kontribusi minggu ini. Grafik akan terisi ketika aplikasi terpilih digunakan.",
+                12, MUTED, false);
+            LinearLayout.LayoutParams emptyLp = wrap(); emptyLp.topMargin = dp(14); card.addView(empty, emptyLp);
+        }
+        analyticsCardView = card;
+        addCardToContent(card);
+    }
+
+    private void addHistoryCard() {
+        LinearLayout card = card();
+        addSectionLabel(card, "RECENT USAGE SESSIONS");
+        org.json.JSONArray sessions = AppLimitStore.getRecentSessions(this, 12);
+        if (sessions.length() == 0) {
+            TextView empty = text("Riwayat sesi akan muncul setelah aplikasi terpilih selesai digunakan.", 12, MUTED, false);
+            card.addView(empty);
+        } else {
+            java.text.DateFormat dateFormat = new java.text.SimpleDateFormat(
+                "dd MMM, HH:mm", Locale.getDefault());
+            for (int i = 0; i < sessions.length(); i++) {
+                org.json.JSONObject session = sessions.optJSONObject(i);
+                if (session == null) continue;
+                String pkg = session.optString("packageName", "");
+                String label;
+                try {
+                    label = getPackageManager().getApplicationLabel(
+                        getPackageManager().getApplicationInfo(pkg, 0)).toString();
+                } catch (Exception e) {
+                    label = pkg;
+                }
+                long start = session.optLong("startWallMs", 0L);
+                long actual = session.optLong("actualMs", 0L);
+                long weighted = session.optLong("weightedMs", 0L);
+                LinearLayout row = horizontal();
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                LinearLayout info = new LinearLayout(this);
+                info.setOrientation(LinearLayout.VERTICAL);
+                info.addView(text(label, 13, WHITE, true));
+                info.addView(text(start > 0L ? dateFormat.format(new java.util.Date(start)) : "Waktu tidak tersedia",
+                    10, MUTED, false));
+                row.addView(info, new LinearLayout.LayoutParams(0, -2, 1f));
+                LinearLayout values = new LinearLayout(this);
+                values.setOrientation(LinearLayout.VERTICAL);
+                values.setGravity(Gravity.END);
+                values.addView(text(AppLimitStore.formatDuration(actual), 11, WHITE, true));
+                values.addView(text("Bobot " + AppLimitStore.formatDuration(weighted), 10, MUTED, false));
+                row.addView(values);
+                LinearLayout.LayoutParams rowLp = wrap();
+                rowLp.topMargin = dp(12);
+                card.addView(row, rowLp);
+                if (i < sessions.length() - 1) {
+                    View divider = new View(this);
+                    divider.setBackgroundColor(0xFF30374D);
+                    LinearLayout.LayoutParams dividerLp = new LinearLayout.LayoutParams(-1, dp(1));
+                    dividerLp.topMargin = dp(9);
+                    card.addView(divider, dividerLp);
+                }
+            }
+        }
+        historyCardView = card;
         addCardToContent(card);
     }
 
@@ -214,6 +379,7 @@ public class MainActivity extends Activity {
                 startMonitorWithNotificationPermission();
             }
         });
+        monitorCardView = card;
         addCardToContent(card);
     }
 
@@ -326,6 +492,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(-1, dp(48));
         saveLp.topMargin = dp(12); card.addView(save, saveLp);
         save.setOnClickListener(v -> saveWeeklySettings());
+        settingsCardView = card;
         addCardToContent(card);
     }
 
@@ -400,6 +567,7 @@ public class MainActivity extends Activity {
             divider.setBackgroundColor(0xFF30374D);
             card.addView(divider, new LinearLayout.LayoutParams(-1, dp(1)));
         }
+        appPickerCardView = card;
         addCardToContent(card);
     }
 
@@ -440,6 +608,7 @@ public class MainActivity extends Activity {
             TextView empty = text("Belum ada aplikasi yang dipilih.", 12, MUTED, false);
             LinearLayout.LayoutParams e = wrap(); e.topMargin = dp(12); card.addView(empty, e);
         }
+        usageCardView = card;
         addCardToContent(card);
     }
 
@@ -489,7 +658,11 @@ public class MainActivity extends Activity {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(dp(17), dp(17), dp(17), dp(17));
-        c.setBackground(roundBg(CARD, 0xFF30374D, 18));
+        GradientDrawable auroraCard = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            new int[]{0xF0252947, 0xF0192038, 0xF0141D31});
+        auroraCard.setCornerRadius(dp(18));
+        auroraCard.setStroke(dp(1), 0x665E5A91);
+        c.setBackground(auroraCard);
         return c;
     }
 

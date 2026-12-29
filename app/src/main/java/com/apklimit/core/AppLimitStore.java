@@ -5,14 +5,12 @@ import android.content.SharedPreferences;
 
 import org.json.JSONException;
 import org.json.JSONObject;
+import org.json.JSONArray;
 
 import java.util.Calendar;
-import java.util.HashMap;
 import java.util.Iterator;
-import java.util.Map;
 import java.util.Set;
 import java.util.HashSet;
-import java.util.TimeZone;
 
 /** Local-only state store. No application usage data is uploaded. */
 public final class AppLimitStore {
@@ -30,6 +28,9 @@ public final class AppLimitStore {
     private static final String KEY_RESET_MINUTE = "reset_minute";
     private static final String KEY_NEXT_RESET = "next_reset_ms";
     private static final String KEY_LAST_RESET = "last_reset_ms";
+    private static final String KEY_SESSION_HISTORY = "session_history";
+    private static final String KEY_ACTIVE_SESSION = "active_session";
+    private static final int MAX_SESSION_HISTORY = 100;
 
     private AppLimitStore() { }
 
@@ -60,23 +61,113 @@ public final class AppLimitStore {
         } catch (JSONException ignored) { }
     }
 
-    public static synchronized Map<String, AppUsageState> getAllStates(Context c) {
-        JSONObject all = readStates(prefs(c));
-        Map<String, AppUsageState> out = new HashMap<>();
-        Iterator<String> keys = all.keys();
-        while (keys.hasNext()) {
-            String key = keys.next();
-            out.put(key, AppUsageState.fromJson(all.optJSONObject(key)));
-        }
-        return out;
-    }
-
     private static JSONObject readStates(SharedPreferences p) {
         try {
             return new JSONObject(p.getString(KEY_STATES, "{}"));
         } catch (Exception e) {
             return new JSONObject();
         }
+    }
+
+    /** Persist a completed foreground session in a bounded, local-only history. */
+    public static synchronized void recordSession(Context c, String packageName,
+            long startWallMs, long endWallMs, long actualMs, long weightedMs) {
+        if (packageName == null || packageName.isEmpty() || actualMs <= 0L) return;
+        SharedPreferences p = prefs(c);
+        JSONArray old;
+        try {
+            old = new JSONArray(p.getString(KEY_SESSION_HISTORY, "[]"));
+        } catch (Exception e) {
+            old = new JSONArray();
+        }
+        String sessionId = packageName + ":" + Math.max(0L, startWallMs);
+        // Recovery may retry after a crash between history write and checkpoint removal.
+        // The stable session key makes that close operation idempotent.
+        for (int i = 0; i < old.length(); i++) {
+            JSONObject previous = old.optJSONObject(i);
+            if (previous != null && sessionId.equals(previous.optString("sessionId", ""))) {
+                return;
+            }
+        }
+        JSONArray next = new JSONArray();
+        JSONObject item = new JSONObject();
+        try {
+            item.put("sessionId", sessionId);
+            item.put("packageName", packageName);
+            item.put("startWallMs", Math.max(0L, startWallMs));
+            item.put("endWallMs", Math.max(startWallMs, endWallMs));
+            item.put("actualMs", Math.max(0L, actualMs));
+            item.put("weightedMs", Math.max(0L, weightedMs));
+            int first = Math.max(0, old.length() - (MAX_SESSION_HISTORY - 1));
+            for (int i = first; i < old.length(); i++) {
+                JSONObject previous = old.optJSONObject(i);
+                if (previous != null) next.put(previous);
+            }
+            next.put(item);
+            p.edit().putString(KEY_SESSION_HISTORY, next.toString()).apply();
+        } catch (JSONException ignored) { }
+    }
+
+    /** Persist an in-progress session checkpoint so abrupt service death does not erase it. */
+    public static synchronized void saveActiveSession(Context c, String packageName,
+            long startWallMs, long actualMs, long weightedMs) {
+        if (packageName == null || packageName.isEmpty() || startWallMs <= 0L) return;
+        JSONObject item = new JSONObject();
+        try {
+            item.put("packageName", packageName);
+            item.put("startWallMs", startWallMs);
+            item.put("actualMs", Math.max(0L, actualMs));
+            item.put("weightedMs", Math.max(0L, weightedMs));
+            item.put("checkpointWallMs", System.currentTimeMillis());
+            prefs(c).edit().putString(KEY_ACTIVE_SESSION, item.toString()).apply();
+        } catch (JSONException ignored) { }
+    }
+
+    /** Returns the persisted in-progress session, or null when no checkpoint exists. */
+    public static synchronized JSONObject getActiveSession(Context c) {
+        try {
+            String raw = prefs(c).getString(KEY_ACTIVE_SESSION, null);
+            return raw == null ? null : new JSONObject(raw);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    public static synchronized void clearActiveSession(Context c) {
+        prefs(c).edit().remove(KEY_ACTIVE_SESSION).apply();
+    }
+
+    /** Close a recovered session using its last durable checkpoint. */
+    public static synchronized void recoverOrphanedSession(Context c) {
+        JSONObject active = getActiveSession(c);
+        if (active == null) return;
+        String pkg = active.optString("packageName", "");
+        long start = active.optLong("startWallMs", 0L);
+        long actual = Math.max(0L, active.optLong("actualMs", 0L));
+        long weighted = Math.max(0L, active.optLong("weightedMs", 0L));
+        long checkpoint = active.optLong("checkpointWallMs", start);
+        if (!pkg.isEmpty() && actual > 0L) {
+            // The end is the last durable checkpoint; no unobserved time is fabricated.
+            recordSession(c, pkg, start, Math.max(start, checkpoint), actual, weighted);
+        }
+        clearActiveSession(c);
+    }
+
+    /** Returns a defensive copy of the newest completed sessions, newest first. */
+    public static synchronized JSONArray getRecentSessions(Context c, int requested) {
+        JSONArray stored;
+        try {
+            stored = new JSONArray(prefs(c).getString(KEY_SESSION_HISTORY, "[]"));
+        } catch (Exception e) {
+            return new JSONArray();
+        }
+        JSONArray result = new JSONArray();
+        int count = Math.max(0, Math.min(requested, stored.length()));
+        for (int i = stored.length() - 1; i >= stored.length() - count; i--) {
+            JSONObject item = stored.optJSONObject(i);
+            if (item != null) result.put(item);
+        }
+        return result;
     }
 
     public static synchronized long getWeeklyUsedMs(Context c) {
@@ -91,20 +182,27 @@ public final class AppLimitStore {
         return prefs(c).getLong(KEY_PENDING_LIMIT, getWeeklyLimitMs(c));
     }
 
-    /** Add weighted time to the shared weekly budget and the originating app's contribution. */
-    public static synchronized long addWeeklyUsage(Context c, String packageName, long weightedMs) {
-        AppUsageState state = getState(c, packageName);
-        return addWeeklyUsage(c, packageName, weightedMs, state);
-    }
-
-    public static synchronized long addWeeklyUsage(Context c, String packageName, long weightedMs, AppUsageState currentState) {
-        if (weightedMs <= 0L) return getWeeklyUsedMs(c);
+    /** Apply one actual-usage tick atomically to app state and the shared weekly budget. */
+    public static synchronized UsageAccounting.Result applyUsageTick(Context c, String packageName,
+            AppUsageState state, long elapsedActualMs) {
+        long used = getWeeklyUsedMs(c);
+        long limit = getWeeklyLimitMs(c);
+        UsageAccounting.Result result = UsageAccounting.apply(
+            state, elapsedActualMs, used, limit, CYCLE_LIMIT_MS);
+        state.weeklyContributionMs += result.acceptedWeightedMs;
         SharedPreferences p = prefs(c);
-        long next = p.getLong(KEY_WEEKLY_USED, 0L) + weightedMs;
-        currentState.weeklyContributionMs += weightedMs;
-        saveState(c, packageName, currentState);
-        p.edit().putLong(KEY_WEEKLY_USED, next).apply();
-        return next;
+        JSONObject all = readStates(p);
+        try {
+            all.put(packageName, state.toJson());
+            // Persist per-app state and global weekly total in one editor transaction.
+            p.edit()
+                .putString(KEY_STATES, all.toString())
+                .putLong(KEY_WEEKLY_USED, result.weeklyUsedMs)
+                .apply();
+        } catch (JSONException ignored) {
+            // Do not update the global total if the per-app state could not be serialized.
+        }
+        return result;
     }
 
     /** Changes made after a weekly reset take effect in the current week; otherwise next week. */
@@ -142,10 +240,6 @@ public final class AppLimitStore {
         return calculated;
     }
 
-    public static synchronized long getLastResetMs(Context c) {
-        return prefs(c).getLong(KEY_LAST_RESET, 0L);
-    }
-
     /** Recalculate the next wall-clock boundary after a time, date, or timezone change. */
     public static synchronized void recalculateNextReset(Context c) {
         SharedPreferences p = prefs(c);
@@ -173,14 +267,16 @@ public final class AppLimitStore {
         if (changed) p.edit().putString(KEY_STATES, all.toString()).apply();
     }
 
-    public static synchronized void setResetSchedule(Context c, int dayOfWeek, int hour, int minute) {
-        SharedPreferences p = prefs(c);
-        p.edit()
+    public static synchronized boolean setResetSchedule(Context c, int dayOfWeek, int hour, int minute) {
+        if (!WeeklyResetSchedule.isValid(dayOfWeek, hour, minute)) return false;
+        long nextReset = calculateNextReset(dayOfWeek, hour, minute, System.currentTimeMillis());
+        prefs(c).edit()
             .putInt(KEY_RESET_DAY, dayOfWeek)
-            .putInt(KEY_RESET_HOUR, Math.max(0, Math.min(23, hour)))
-            .putInt(KEY_RESET_MINUTE, Math.max(0, Math.min(59, minute)))
-            .putLong(KEY_NEXT_RESET, calculateNextReset(dayOfWeek, hour, minute, System.currentTimeMillis()))
+            .putInt(KEY_RESET_HOUR, hour)
+            .putInt(KEY_RESET_MINUTE, minute)
+            .putLong(KEY_NEXT_RESET, nextReset)
             .apply();
+        return true;
     }
 
     private static long calculateNextReset(Context c, long now) {
@@ -188,17 +284,7 @@ public final class AppLimitStore {
     }
 
     private static long calculateNextReset(int day, int hour, int minute, long now) {
-        Calendar cal = Calendar.getInstance();
-        cal.setTimeInMillis(now);
-        cal.set(Calendar.HOUR_OF_DAY, Math.max(0, Math.min(23, hour)));
-        cal.set(Calendar.MINUTE, Math.max(0, Math.min(59, minute)));
-        cal.set(Calendar.SECOND, 0);
-        cal.set(Calendar.MILLISECOND, 0);
-        int currentDay = cal.get(Calendar.DAY_OF_WEEK);
-        int delta = (day - currentDay + 7) % 7;
-        if (delta == 0 && cal.getTimeInMillis() <= now) delta = 7;
-        cal.add(Calendar.DAY_OF_YEAR, delta);
-        return cal.getTimeInMillis();
+        return WeeklyResetSchedule.next(day, hour, minute, now);
     }
 
     /** Returns true if one or more scheduled reset boundaries have passed. */

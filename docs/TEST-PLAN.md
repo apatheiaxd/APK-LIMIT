@@ -1,6 +1,13 @@
-# APK Limit v0.2.1 — Test Plan
+# APK Limit v0.3.0 — Test Plan
 
 Test on a Redmi Note 14 with the exact variant, Android version, and HyperOS build recorded in the test log.
+
+## Automated regression coverage
+
+- [ ] Progressive calculator: exact 5-minute boundary and cross-boundary segments.
+- [ ] Progressive calculator: partial segments, continuation across ticks, and non-positive durations.
+- [ ] Weekly budget: hard cap, exhausted budget, negative inputs, and non-negative remaining balance.
+- [ ] GitHub Actions `testDebugUnitTest assembleDebug assembleRelease` completes successfully.
 
 ## Build and install
 
@@ -22,6 +29,7 @@ Test on a Redmi Note 14 with the exact variant, Android version, and HyperOS bui
 
 ## Foreground monitoring
 
+- [ ] Tapping the floating status pill opens the APK Limit dashboard.
 - [ ] Opening a selected third-party app starts its individual cycle.
 - [ ] Switching to an unselected app pauses counting.
 - [ ] Switching between two selected apps attributes time to the correct app.
@@ -59,3 +67,53 @@ Test on a Redmi Note 14 with the exact variant, Android version, and HyperOS bui
 - [ ] Screen-off and battery saver behavior is tested.
 - [ ] Service state remains visible in the app and system active-apps surface.
 - [ ] Battery drain is measured during a one-hour test.
+
+
+## v0.4.0-preview accounting regression coverage
+
+- `UsageAccountingTest.actualCycleAndWeightedWeeklyContributionAreSeparate`: actual cycle and weighted budget values are distinct.
+- `UsageAccountingTest.cycleStopsAtFiveHoursAndWaitsForReopen`: individual cycle cap is exact and transitions to waiting.
+- `UsageAccountingTest.waitingCycleDoesNotAccumulateTime`: waiting state is inert until the service confirms leave-and-reopen.
+- `UsageAccountingTest.weeklyBudgetCapsContributionWithoutOvercounting`: shared weekly total never exceeds its configured cap.
+- `UsageAccountingTest.zeroOrNegativeElapsedDoesNotMutateState`: invalid elapsed input is ignored.
+
+Manual device cases still required: expand/collapse island while the monitored app is foreground, long-press dashboard launch, cutout/status-bar placement, and verify analytics totals against the weekly allowance card.
+
+## v0.6.0 reliability regression cases
+
+| ID | Scenario | Expected result |
+|---|---|---|
+| REL-01 | Turn screen off while a selected app is active | The final measured interval is accounted before the active session is paused. |
+| REL-02 | Force-stop the monitor while a selected app remains foreground, then restart it | The saved session checkpoint is resumed only if the same foreground package is observed. |
+| REL-03 | Restart monitor while a different app is foreground | The last durable checkpoint is closed once; downtime is not added to usage. |
+| REL-04 | Kill process between writing session history and clearing checkpoint | Recovery does not create a duplicate history record for the same package/session start. |
+| REL-05 | Remove an app from selection while it is the active foreground package | The active session is closed and its measured contribution remains in history. |
+| REL-06 | Repeated app-switch events within overlapping UsageEvents query windows | Accounting remains monotonic and does not double-count the same elapsed interval. |
+| REL-07 | Reboot after a session checkpoint exists | The checkpoint is reconciled without inventing usage during downtime. |
+| REL-08 | Exhaust weekly allowance during an active session | The lock is enforced and the accepted weighted contribution never exceeds the weekly limit. |
+
+Device tests are required for REL-01 through REL-07. Static/source checks cannot establish OEM event timing behavior.
+
+
+## v0.8.0 reliability regression cases
+
+- REL-09: Destroy the service while display is interactive; verify the final measured interval is accounted once.
+- REL-10: Destroy the service while display is off; verify no screen-off interval is added.
+- REL-11: Restart with checkpoint for same foreground selected app and budget available; verify checkpoint resumes.
+- REL-12: Restart with checkpoint for unselected/different app or exhausted weekly budget; verify checkpoint is closed once and not resumed.
+- REL-13: Cancel first-run Tour Guide using Back/outside tap; verify it appears again next launch.
+- REL-14: Explicit Skip and Done should persist completion.
+- REL-15: Invalid weekly reset day/hour/minute must be rejected.
+- REL-16: Verify weekly reset boundary after timezone and manual clock changes on device.
+
+## v0.8.1 event and lifecycle regression cases
+
+- EVT-01: identical `(timestamp, package, eventType)` records from overlapping query windows are ignored.
+- EVT-02: different packages or event types sharing a timestamp are retained.
+- EVT-03: older out-of-order records are ignored while the current watermark is active.
+- EVT-04: dedupe state can be reset after a wall-clock rollback.
+- EVT-05: recent event memory remains bounded.
+- LIFE-01: service destruction only accounts a final interval when display is interactive and a fresh UsageEvents query confirms the same foreground package.
+- LIFE-02: if foreground cannot be confirmed, the service closes the last durable session checkpoint without charging unobserved time.
+
+Device validation still required: force-stop, process recreation, screen-off/on, reboot, PiP, split-screen, and OEM event delivery delays.
