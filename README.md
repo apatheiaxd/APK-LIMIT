@@ -119,3 +119,19 @@ MIT. See [LICENSE](LICENSE).
 ## Update note from v0.1.0
 
 The previous prototype used Accessibility Service. Version 0.2.1 no longer uses that service and changes the monitoring permissions. If a previously installed v0.1.0 release/debug package has a different signing certificate, Android will not accept this as an in-place update. Uninstalling the older package may erase its private settings; export/migration of prior app data is not implemented.
+
+## Local build toolchain
+
+The project is configured for JDK 17, Gradle 8.13, Android SDK Platform 36,
+and Android Build Tools 36.0.0. In Android Studio, select the installed JDK 17
+as the Gradle JDK and use the locally installed Gradle 8.13 distribution.
+
+From the project root, run:
+
+```bash
+gradle --no-daemon testDebugUnitTest assembleDebug
+```
+
+GitHub Actions uses its own hosted runner and provisions the same JDK and
+Gradle versions independently; it does not use the developer laptop's local
+installation.
