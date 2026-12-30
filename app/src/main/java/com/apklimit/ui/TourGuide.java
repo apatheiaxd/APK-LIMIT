@@ -25,7 +25,9 @@ public final class TourGuide {
         {"Multiplier progresif", "Kontribusi kuota bertambah 0,5× setiap 5 menit penggunaan berkelanjutan. Jeda tidak aktif 15 menit mengembalikan streak ke 1×."},
         {"Kuota bersama", "Semua aplikasi terpilih memakai satu anggaran mingguan. Saat kuota habis, aplikasi terpilih akan dibatasi sampai reset."},
         {"Monitoring dan izin", "Monitoring memerlukan Usage Access dan izin tampil di atas aplikasi. Aktifkan keduanya melalui tombol izin di bagian Monitoring."},
-        {"Dynamic Island dan riwayat", "Indikator mengambang menunjukkan kondisi penggunaan. Riwayat menyimpan sesi yang telah selesai; akurasi tetap bergantung pada event Android."}
+        {"Batas harian dan jam blokir", "Tiap aplikasi bisa punya batas harian sendiri. Jam blokir menutup semua aplikasi terpilih, misalnya dari malam sampai pagi."},
+        {"PIN dan buka darurat", "PIN mencegah batas dilonggarkan begitu saja. Saat terkunci, buka darurat memberi 5 menit, paling banyak 2 kali sehari."},
+        {"Dynamic island", "Pil di atas layar menghitung mundur sampai aplikasi terkunci. Ketuk untuk rincian, geser ke atas untuk menyembunyikan, tekan lama untuk ke dashboard."}
     };
 
     private TourGuide() { }

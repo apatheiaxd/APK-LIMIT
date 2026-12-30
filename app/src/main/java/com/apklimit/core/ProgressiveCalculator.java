@@ -27,6 +27,22 @@ public final class ProgressiveCalculator {
         return Math.round(weighted);
     }
 
+    /** Real time that can still be used before the given weighted budget runs out. */
+    public static long actualUntilWeighted(long currentStreakMs, long weightedBudgetMs) {
+        long streak = Math.max(0L, currentStreakMs);
+        double budget = Math.max(0L, weightedBudgetMs);
+        double actual = 0d;
+        while (budget > 0d) {
+            long segment = STEP_MS - streak % STEP_MS;
+            double multiplier = multiplierAt(streak);
+            if (segment * multiplier >= budget) return Math.round(actual + budget / multiplier);
+            budget -= segment * multiplier;
+            actual += segment;
+            streak += segment;
+        }
+        return Math.round(actual);
+    }
+
     public static double multiplierAt(long streakMs) {
         long safe = Math.max(0L, streakMs);
         return 1.0d + (0.5d * (safe / STEP_MS));

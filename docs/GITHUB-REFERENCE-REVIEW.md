@@ -12,3 +12,17 @@ This review is architectural research only. No third-party source files have bee
 ## Why no code was copied yet
 
 The current app is Java/View-based and has a deliberately narrow permission profile. Importing a Compose overlay SDK or a wellbeing app's broader permission model without a compatibility, security, and license review would increase risk. The current increment instead extracts accounting logic into a testable pure Java component and improves the existing overlay without adding permissions or network access.
+
+
+# Review update: v0.9.0
+
+Code was adapted to Java from these MIT projects. Their notices ship in the APK.
+
+| Repository | What was adapted |
+|---|---|
+| https://github.com/abh80/smart-edge | Window size animation with overshoot, outside-touch collapse, hiding in landscape |
+| https://github.com/ProNoob2450/Android-Island | State reducer and cutout-aware placement |
+| https://github.com/magrinj/expo-screen-time | Per-activity foreground tracking, snooze idea |
+| https://github.com/EtashTyagi/SelfLock | Daily limit, block schedule, PIN hashing |
+
+GPL-3.0 projects found in the search (SmartIsland, HyperIsland, livebridge, Curbox, Nudge) were not used as a source, because this project is MIT.

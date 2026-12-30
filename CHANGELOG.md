@@ -1,3 +1,22 @@
+## [0.9.0] - 2026-12-30
+
+### Added
+- Daily limit per app, block hours, settings PIN, and a five-minute emergency pass (twice a day).
+- New dynamic island: countdown to the nearest lock, progress ring, expandable panel, one-time warnings, gestures, and position settings with a live preview.
+- Monitoring resumes after a reboot or app update when it was switched on.
+- Licence notices for adapted MIT code, readable from the dashboard footer.
+
+### Changed
+- The countdown shows real time until the nearest lock, taking the rising multiplier into account.
+- The lock screen shows the reason, a live countdown, and when the app opens again.
+- Overlay code moved out of AppMonitorService into the island and lock packages.
+
+### Fixed
+- Moving between screens inside one app could mark it as closed, which stopped counting and locking.
+- Starting the service without the required access crashed the app because startForeground was never called.
+- Restarting the service command could lose the current foreground app.
+- WeeklyResetScheduleTest failed on every machine outside UTC.
+
 ## [0.8.0] - Reliability patch
 
 - Account the final measured foreground interval before service teardown, without counting screen-off time.

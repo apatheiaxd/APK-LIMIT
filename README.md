@@ -1,6 +1,18 @@
-# APK Limit v0.6.0 — Aurora (Redmi Note 14 / HyperOS)
+# APK Limit v0.9.0 (Redmi Note 14 / HyperOS)
 
 APK Limit is a local-first Android app-usage limiter. This revision removes the Accessibility Service dependency from v0.1.0 and uses the narrower Android Usage Access event API plus an explicitly granted app-overlay window. No network permission, analytics SDK, account, or data upload is included.
+
+## New in v0.9.0
+
+- **Daily limit per app**: locks one app until local midnight. It counts all real use.
+- **Block hours**: closes every selected app during a daily window, including windows past midnight.
+- **Settings PIN** (optional): asked before a limit is loosened, monitoring is stopped, or the emergency pass is used. Stored as a salted PBKDF2 hash. A forgotten PIN cannot be recovered.
+- **Emergency pass**: opens a locked app for 5 minutes, at most twice a day.
+- **Dynamic island**: a pill with a countdown to the nearest lock, a progress ring, an expandable panel, warnings at 5 and 1 minutes, swipe to hide, and an adjustable position. Hidden in landscape except for warnings.
+- **Reliable foreground detection**: moving between screens inside one app no longer stops the counting.
+- **Resume after reboot or update** when monitoring was switched on.
+
+Parts were adapted from MIT-licensed projects; see [THIRD_PARTY_NOTICES](app/src/main/assets/THIRD_PARTY_NOTICES.md).
 
 ## What changed from v0.1.0
 
@@ -12,7 +24,7 @@ APK Limit is a local-first Android app-usage limiter. This revision removes the 
 - The service is not exported and declares the Android 14+ `specialUse` foreground-service subtype transparently.
 - Excluded system Settings, System UI, phone/dialer, permission controller, package installer, and the current Home launcher from the app-selection list to reduce accidental self-lockout.
 - Added receiver handling for device time/date/time-zone changes so the next weekly reset is recalculated in the device's local time zone.
-- Updated to v0.6.0 (`versionCode=7`); the application ID remains `com.apklimit` for release builds.
+- The application ID remains `com.apklimit` for release builds.
 - Added an Aurora-inspired indigo/violet gradient treatment to the main interface.
 - Made the floating status pill expandable/collapsible on tap, dashboard-launchable on long-press, and positioned it below system bars/display cutouts on Android 11+.
 - Capped accepted weekly weighted contributions at the configured allowance to prevent the stored weekly total and per-app contribution from exceeding the hard limit.
@@ -66,7 +78,8 @@ This is a personal-use prototype, not a tamper-proof kiosk or parental-control p
 - The owner can still revoke Usage Access, revoke overlay access, force-stop/uninstall the app, reboot into Safe Mode, or otherwise bypass the limit.
 - No normal third-party app can guarantee a lock that the device owner cannot bypass.
 - If a selected app is visible in split-screen or picture-in-picture, accounting may not exactly equal human attention time. Test these cases before relying on the weekly numbers.
-- The app currently has no separate PIN/biometric Privacy Lock and no emergency unlock.
+- After a finished 5-hour cycle, weekly counting for that app pauses until it is left and reopened. Set a daily limit to close that gap.
+- Apps that forbid overlays on their own screens can hide the island and the lock.
 
 ## Build requirements
 
@@ -141,10 +154,9 @@ Gradle versions independently; it does not use the developer laptop's local
 installation.
 
 
-## Version history and current development status
+## Version history
 
-This is an incremental development checkpoint, not a release-ready build. See [the v0.6.0 development status](docs/DEVELOPMENT-STATUS-v0.6.0.md) and [the second audit](docs/AUDIT-AND-IMPLEMENTATION-v0.6.0.md) for implementation details and remaining limitations. Session history is now implemented locally; full Android build, device validation, overlay dragging/docking, and repository CI verification remain outstanding.
-
+See [CHANGELOG](CHANGELOG.md). Earlier audits and status notes are in `docs/`.
 
 ## v0.8.0 — onboarding and maintenance
 
@@ -159,4 +171,4 @@ The tour explains the dashboard and permissions. Android Settings screens are in
 
 ## Current development status
 
-See [v0.8.1 development status](docs/DEVELOPMENT-STATUS-v0.8.1.md). Android build and device validation have not yet been performed for this source package.
+v0.9.0 builds locally and passes its unit tests and lint. It has not been run on a device or emulator yet; see [BUILD-STATUS](BUILD-STATUS.md).

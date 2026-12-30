@@ -117,3 +117,17 @@ Device tests are required for REL-01 through REL-07. Static/source checks cannot
 - LIFE-02: if foreground cannot be confirmed, the service closes the last durable session checkpoint without charging unobserved time.
 
 Device validation still required: force-stop, process recreation, screen-off/on, reboot, PiP, split-screen, and OEM event delivery delays.
+
+
+## v0.9.0 device cases
+
+- ISL-01: The pill sits just below the status bar, centred on the camera; tap opens, tap or outside touch closes.
+- ISL-02: Swipe up hides the pill until the next warning or the next time an app is opened.
+- ISL-03: Landscape video hides the pill; the 5-minute and 1-minute warnings still appear.
+- ISL-04: Position sliders move the preview and the real island.
+- LCK-01: A 15-minute daily limit locks only that app, and it opens after local midnight.
+- LCK-02: Block hours across midnight lock every selected app and end on time.
+- LCK-03: The emergency pass opens the app for 5 minutes, then locks again; the third use on one day is refused.
+- LCK-04: With a PIN set, removing an app, changing limits, stopping, and the emergency pass all ask for it. Five wrong tries pause input for 30 seconds.
+- FGD-01: Open several screens inside one selected app for 2 minutes; the counted time matches a stopwatch.
+- SVC-01: Reboot with monitoring on; it resumes without opening the app (Background autostart allowed).

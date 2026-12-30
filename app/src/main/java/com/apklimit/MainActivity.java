@@ -1,7 +1,8 @@
 package com.apklimit;
 
-import android.app.AppOpsManager;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.AppOpsManager;
 import android.app.TimePickerDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -26,13 +27,20 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import com.apklimit.core.AppLimitStore;
 import com.apklimit.core.AppUsageState;
+import com.apklimit.core.BlockSchedule;
+import com.apklimit.core.LocalDay;
 import com.apklimit.core.ProgressiveCalculator;
+import com.apklimit.island.IslandContent;
+import com.apklimit.island.IslandController;
+import com.apklimit.lock.LockOverlay;
+import com.apklimit.lock.PinPad;
 import com.apklimit.service.AppMonitorService;
 import com.apklimit.service.WeeklyResetReceiver;
 import com.apklimit.ui.TourGuide;
@@ -68,6 +76,14 @@ public class MainActivity extends Activity {
     private int resetHour;
     private int resetMinute;
     private Set<String> selected;
+    private LinearLayout scheduleCardView;
+    private LinearLayout pinCardView;
+    private LinearLayout islandCardView;
+    /** Launchable apps for the current render; loading them is slow. */
+    private List<ResolveInfo> launchableApps;
+    /** The PIN was entered since this screen was opened. */
+    private boolean pinUnlocked;
+    private IslandController islandPreview;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -88,7 +104,61 @@ public class MainActivity extends Activity {
         if (content != null) render();
     }
 
+    @Override
+    protected void onStop() {
+        super.onStop();
+        pinUnlocked = false;
+        if (islandPreview != null) islandPreview.hide();
+    }
+
+    /** Runs a change that could loosen the lock, after asking for the PIN when one is set. */
+    private void withPin(Runnable action) {
+        if (pinUnlocked || !AppLimitStore.hasPin(this)) {
+            action.run();
+            return;
+        }
+        showPinDialog("Masukkan PIN", (dialog, pad) -> pin -> {
+            if (!AppLimitStore.verifyPin(this, pin)) return LockOverlay.pinError(this);
+            pinUnlocked = true;
+            dialog.dismiss();
+            action.run();
+            return null;
+        });
+    }
+
+    private interface PinFlow {
+        PinPad.OnSubmit start(AlertDialog dialog, PinPad pad);
+    }
+
+    private void showPinDialog(String prompt, PinFlow flow) {
+        PinPad pad = new PinPad(this);
+        pad.setPadding(dp(16), dp(24), dp(16), dp(16));
+        pad.setBackground(roundBg(0xFF171329, 0x665E5A91, 22));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(pad);
+        AlertDialog dialog = new AlertDialog.Builder(this).setView(scroll).create();
+        pad.ask(prompt, flow.start(dialog, pad));
+        dialog.show();
+        dialog.getWindow().setBackgroundDrawableResource(android.R.color.transparent);
+    }
+
+    private void createPin() {
+        showPinDialog("Buat PIN baru (4 sampai 8 angka)", (dialog, pad) -> first -> {
+            pad.ask("Ulangi PIN", second -> {
+                if (!first.equals(second)) return "PIN tidak sama. Coba lagi.";
+                AppLimitStore.setPin(this, first);
+                dialog.dismiss();
+                toast("PIN aktif.");
+                render();
+                return null;
+            });
+            return null;
+        });
+    }
+
     private void render() {
+        final int scrollY = mainScroll == null ? 0 : mainScroll.getScrollY();
+        launchableApps = null;
         selected = AppLimitStore.getSelectedPackages(this);
         ScrollView scroll = new ScrollView(this);
         mainScroll = scroll;
@@ -107,7 +177,7 @@ public class MainActivity extends Activity {
         }
         content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(dp(20), dp(22), dp(20), dp(34));
+        if (Build.VERSION.SDK_INT < 30) content.setPadding(dp(20), dp(22), dp(20), dp(34));
         scroll.addView(content, new ScrollView.LayoutParams(
             ScrollView.LayoutParams.MATCH_PARENT, ScrollView.LayoutParams.WRAP_CONTENT));
         setContentView(scroll);
@@ -133,19 +203,45 @@ public class MainActivity extends Activity {
         addWeeklySettings();
         addAppPicker();
         addSelectedUsage();
+        addScheduleCard();
+        addIslandCard();
+        addPinCard();
 
-        TextView footer = text("v0.7.0 • AURORA • Local-first", 11, MUTED, false);
+        TextView footer = text("v" + versionName() + " • Data hanya di HP ini • Lisensi", 11, MUTED, false);
         footer.setGravity(Gravity.CENTER);
+        footer.setPadding(0, dp(12), 0, dp(12));
+        footer.setOnClickListener(v -> showLicenses());
         LinearLayout.LayoutParams footerLp = wrap();
         footerLp.topMargin = dp(24);
         content.addView(footer, footerLp);
+        if (scrollY > 0) scroll.post(() -> scroll.scrollTo(0, scrollY));
+    }
+
+    private String versionName() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException e) {
+            return "?";
+        }
+    }
+
+    private void showLicenses() {
+        String notices;
+        try (java.io.InputStream in = getAssets().open("THIRD_PARTY_NOTICES.md");
+                java.util.Scanner scanner = new java.util.Scanner(in, "UTF-8").useDelimiter("\\A")) {
+            notices = scanner.hasNext() ? scanner.next() : "";
+        } catch (java.io.IOException e) {
+            notices = "Berkas lisensi tidak ditemukan.";
+        }
+        new AlertDialog.Builder(this).setTitle("Lisensi").setMessage(notices)
+            .setPositiveButton("Tutup", null).show();
     }
 
     private void addQuickNavigation() {
         LinearLayout rail = horizontal();
         rail.setGravity(Gravity.CENTER_VERTICAL);
-        String[] labels = {"Ringkasan", "Analitik", "Riwayat", "Monitoring", "Pengaturan", "Aplikasi", "Siklus", "Panduan"};
-        int[] targets = {0, 1, 2, 3, 4, 5, 6, 7};
+        String[] labels = {"Ringkasan", "Analitik", "Riwayat", "Monitoring", "Pengaturan", "Aplikasi", "Batas harian", "Jam blokir", "Island", "PIN", "Panduan"};
+        int[] targets = {0, 1, 2, 3, 4, 5, 6, 8, 9, 10, 7};
         for (int i = 0; i < labels.length; i++) {
             final int target = targets[i];
             TextView chip = text(labels[i], 11, WHITE, true);
@@ -179,6 +275,9 @@ public class MainActivity extends Activity {
             case 4: destination = settingsCardView; break;
             case 5: destination = appPickerCardView; break;
             case 6: destination = usageCardView; break;
+            case 8: destination = scheduleCardView; break;
+            case 9: destination = islandCardView; break;
+            case 10: destination = pinCardView; break;
             default: destination = weeklyCardView;
         }
         if (destination != null && mainScroll != null) {
@@ -373,8 +472,11 @@ public class MainActivity extends Activity {
         monitor.setAlpha(monitor.isEnabled() ? 1f : 0.48f);
         monitor.setOnClickListener(v -> {
             if (AppMonitorService.isRunning()) {
-                stopService(new Intent(this, AppMonitorService.class));
-                render();
+                withPin(() -> {
+                    AppLimitStore.setMonitorEnabled(this, false);
+                    stopService(new Intent(this, AppMonitorService.class));
+                    content.postDelayed(this::render, 300);
+                });
             } else {
                 startMonitorWithNotificationPermission();
             }
@@ -429,7 +531,8 @@ public class MainActivity extends Activity {
         try {
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(service);
             else startService(service);
-            toast("Permintaan monitoring dikirim.");
+            AppLimitStore.setMonitorEnabled(this, true);
+            toast("Monitoring dimulai dan akan aktif lagi setelah HP dinyalakan ulang.");
         } catch (Exception e) {
             toast("Monitoring gagal dimulai. Periksa izin dan pengaturan baterai HyperOS.");
         }
@@ -491,7 +594,7 @@ public class MainActivity extends Activity {
         Button save = button("Simpan pengaturan");
         LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(-1, dp(48));
         saveLp.topMargin = dp(12); card.addView(save, saveLp);
-        save.setOnClickListener(v -> saveWeeklySettings());
+        save.setOnClickListener(v -> withPin(this::saveWeeklySettings));
         settingsCardView = card;
         addCardToContent(card);
     }
@@ -546,17 +649,21 @@ public class MainActivity extends Activity {
             iconLp.rightMargin = dp(12);
             row.addView(icon, iconLp);
 
-            CheckBox check = new CheckBox(this);
-            check.setText(info.loadLabel(getPackageManager()).toString());
-            check.setTextColor(WHITE);
-            check.setTextSize(14);
-            check.setButtonTintList(new android.content.res.ColorStateList(
-                new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
-                new int[]{PURPLE, MUTED}));
-            check.setChecked(selected.contains(pkg));
+            CheckBox check = checkBox(info.loadLabel(getPackageManager()).toString(),
+                selected.contains(pkg));
             row.addView(check, new LinearLayout.LayoutParams(0, -2, 1f));
             check.setOnCheckedChangeListener((button, isChecked) -> {
-                if (isChecked) selected.add(pkg); else selected.remove(pkg);
+                if (isChecked == selected.contains(pkg)) return;
+                if (isChecked) {
+                    selected.add(pkg);
+                } else if (AppLimitStore.hasPin(this) && !pinUnlocked) {
+                    // Removing an app loosens the lock: keep it ticked until the PIN is right.
+                    button.setChecked(true);
+                    withPin(() -> button.setChecked(false));
+                    return;
+                } else {
+                    selected.remove(pkg);
+                }
                 AppLimitStore.setSelectedPackages(this, selected);
                 count.setText(selected.size() + " dipilih");
             });
@@ -573,8 +680,8 @@ public class MainActivity extends Activity {
 
     private void addSelectedUsage() {
         LinearLayout card = card();
-        addSectionLabel(card, "APP CYCLE & CONTRIBUTION");
-        TextView desc = text("Siklus individual: 5 jam penggunaan aktual. Jeda 15 menit mengatur ulang streak progresif, bukan siklus 5 jam.", 12, MUTED, false);
+        addSectionLabel(card, "SIKLUS DAN BATAS HARIAN");
+        TextView desc = text("Siklus individual: 5 jam penggunaan aktual. Jeda 15 menit mengatur ulang pengali, bukan siklus. Batas harian mengunci satu aplikasi sampai tengah malam.", 12, MUTED, false);
         card.addView(desc);
         List<ResolveInfo> apps = getLaunchableApps();
         boolean any = false;
@@ -603,6 +710,16 @@ public class MainActivity extends Activity {
             LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
             rowLp.topMargin = dp(14);
             card.addView(row, rowLp);
+            int minutes = AppLimitStore.getDailyLimitMinutes(this, pkg);
+            String used = AppLimitStore.formatDuration(
+                state.dailyUsedOn(LocalDay.key(System.currentTimeMillis())));
+            Button limit = button(minutes == 0 ? "Hari ini " + used + " • Atur batas harian"
+                : "Hari ini " + used + " / " + AppLimitStore.formatDuration(minutes * 60_000L));
+            limit.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xFF343056));
+            limit.setOnClickListener(v -> withPin(() -> chooseDailyLimit(pkg, label)));
+            LinearLayout.LayoutParams limitLp = new LinearLayout.LayoutParams(-1, dp(48));
+            limitLp.topMargin = dp(6);
+            card.addView(limit, limitLp);
         }
         if (!any) {
             TextView empty = text("Belum ada aplikasi yang dipilih.", 12, MUTED, false);
@@ -612,7 +729,206 @@ public class MainActivity extends Activity {
         addCardToContent(card);
     }
 
+    private void chooseDailyLimit(String pkg, String label) {
+        final int[] minutes = {0, 15, 30, 45, 60, 90, 120, 180, 240};
+        String[] names = new String[minutes.length];
+        int current = AppLimitStore.getDailyLimitMinutes(this, pkg);
+        int checked = 0;
+        for (int i = 0; i < minutes.length; i++) {
+            names[i] = minutes[i] == 0 ? "Tanpa batas harian"
+                : AppLimitStore.formatDuration(minutes[i] * 60_000L);
+            if (minutes[i] == current) checked = i;
+        }
+        new AlertDialog.Builder(this).setTitle("Batas harian " + label)
+            .setSingleChoiceItems(names, checked, (dialog, which) -> {
+                AppLimitStore.setDailyLimitMinutes(this, pkg, minutes[which]);
+                dialog.dismiss();
+                render();
+            })
+            .setNegativeButton("Batal", null).show();
+    }
+
+    private void addScheduleCard() {
+        BlockSchedule schedule = AppLimitStore.getSchedule(this);
+        LinearLayout card = card();
+        addSectionLabel(card, "JAM BLOKIR");
+        card.addView(text("Semua aplikasi terpilih ditutup pada jam ini. Jadwal yang melewati tengah malam dihitung dari hari mulainya.",
+            12, MUTED, false));
+        addToggle(card, "Aktifkan jam blokir", schedule.enabled, on -> saveSchedule(
+            new BlockSchedule(on, schedule.startMinute, schedule.endMinute, schedule.days)));
+        LinearLayout times = horizontal();
+        Button start = button("Mulai " + minuteText(schedule.startMinute));
+        Button end = button("Selesai " + minuteText(schedule.endMinute));
+        times.addView(start, new LinearLayout.LayoutParams(0, dp(48), 1f));
+        LinearLayout.LayoutParams endLp = new LinearLayout.LayoutParams(0, dp(48), 1f);
+        endLp.leftMargin = dp(8);
+        times.addView(end, endLp);
+        LinearLayout.LayoutParams timesLp = wrap(); timesLp.topMargin = dp(8);
+        card.addView(times, timesLp);
+        start.setOnClickListener(v -> withPin(() -> new TimePickerDialog(this, (view, h, m) -> saveSchedule(
+            new BlockSchedule(schedule.enabled, h * 60 + m, schedule.endMinute, schedule.days)),
+            schedule.startMinute / 60, schedule.startMinute % 60, true).show()));
+        end.setOnClickListener(v -> withPin(() -> new TimePickerDialog(this, (view, h, m) -> saveSchedule(
+            new BlockSchedule(schedule.enabled, schedule.startMinute, h * 60 + m, schedule.days)),
+            schedule.endMinute / 60, schedule.endMinute % 60, true).show()));
+
+        LinearLayout days = horizontal();
+        String[] names = {"Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"};
+        for (int i = 0; i < names.length; i++) {
+            final int bit = 1 << i;
+            boolean on = (schedule.days & bit) != 0;
+            TextView day = text(names[i], 12, on ? WHITE : MUTED, true);
+            day.setGravity(Gravity.CENTER);
+            day.setBackground(roundBg(on ? 0xFF6D55C7 : 0xFF10172A, 0xFF404966, 14));
+            day.setContentDescription(names[i] + (on ? ", dipilih" : ", tidak dipilih"));
+            day.setOnClickListener(v -> withPin(() -> saveSchedule(new BlockSchedule(schedule.enabled,
+                schedule.startMinute, schedule.endMinute, schedule.days ^ bit))));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(44), 1f);
+            if (i > 0) lp.leftMargin = dp(4);
+            days.addView(day, lp);
+        }
+        LinearLayout.LayoutParams daysLp = wrap(); daysLp.topMargin = dp(10);
+        card.addView(days, daysLp);
+        if (schedule.enabled && schedule.startMinute == schedule.endMinute) {
+            LinearLayout.LayoutParams warnLp = wrap(); warnLp.topMargin = dp(10);
+            card.addView(text("Jam mulai dan selesai sama, jadi jadwal belum berlaku.", 12, 0xFFFCD34D, false), warnLp);
+        }
+        scheduleCardView = card;
+        addCardToContent(card);
+    }
+
+    private void saveSchedule(BlockSchedule schedule) {
+        AppLimitStore.setSchedule(this, schedule);
+        render();
+    }
+
+    private void addIslandCard() {
+        LinearLayout card = card();
+        addSectionLabel(card, "DYNAMIC ISLAND");
+        card.addView(text("Ketuk untuk membuka rincian, geser ke atas untuk menyembunyikan, tekan lama untuk ke dashboard. Pada posisi 0, island berada tepat di bawah status bar supaya bisa disentuh.",
+            12, MUTED, false));
+        CheckBox enabled = checkBox("Tampilkan island", AppLimitStore.isIslandEnabled(this));
+        enabled.setOnCheckedChangeListener((b, on) -> AppLimitStore.setIslandEnabled(this, on));
+        card.addView(enabled, new LinearLayout.LayoutParams(-1, dp(48)));
+        addOffset(card, "Naik atau turun", -48, 120, false);
+        addOffset(card, "Kiri atau kanan", -140, 140, true);
+        Button preview = button("Lihat contoh");
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(48));
+        lp.topMargin = dp(12);
+        card.addView(preview, lp);
+        preview.setOnClickListener(v -> previewIsland(true));
+        islandCardView = card;
+        addCardToContent(card);
+    }
+
+    private void addOffset(LinearLayout card, String label, int min, int max, boolean horizontal) {
+        int value = horizontal ? AppLimitStore.getIslandOffsetX(this) : AppLimitStore.getIslandOffsetY(this);
+        TextView caption = text(label + ": " + value, 12, WHITE, true);
+        LinearLayout.LayoutParams cp = wrap(); cp.topMargin = dp(10); card.addView(caption, cp);
+        SeekBar bar = new SeekBar(this);
+        bar.setContentDescription("Posisi island, " + label);
+        bar.setMax(max - min);
+        bar.setProgress(value - min);
+        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(PURPLE));
+        bar.setThumbTintList(android.content.res.ColorStateList.valueOf(PURPLE));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar b, int progress, boolean fromUser) {
+                if (!fromUser) return;
+                int next = min + progress;
+                caption.setText(label + ": " + next);
+                AppLimitStore.setIslandOffset(MainActivity.this,
+                    horizontal ? next : AppLimitStore.getIslandOffsetX(MainActivity.this),
+                    horizontal ? AppLimitStore.getIslandOffsetY(MainActivity.this) : next);
+                previewIsland(false);
+            }
+            @Override public void onStartTrackingTouch(SeekBar b) { }
+            @Override public void onStopTrackingTouch(SeekBar b) { }
+        });
+        card.addView(bar, new LinearLayout.LayoutParams(-1, dp(44)));
+    }
+
+    private void previewIsland(boolean withNotice) {
+        if (!Settings.canDrawOverlays(this)) {
+            toast("Izinkan Display over other apps terlebih dahulu.");
+            return;
+        }
+        if (islandPreview == null) {
+            islandPreview = new IslandController(this, () -> islandPreview.hide());
+        }
+        IslandContent sample = new IslandContent();
+        sample.appName = "Contoh aplikasi";
+        sample.icon = getApplicationInfo().loadIcon(getPackageManager());
+        sample.time = "12:34";
+        sample.timeCaption = "Sampai batas harian";
+        sample.left = 0.42f;
+        sample.row("Hari ini", "0 j 17 m / 0 j 30 m", 0.58f)
+            .row("Kuota minggu ini", "9 j 10 m / 40 j 00 m", 0.23f)
+            .row("Pengali saat ini", "1,5x", -1f);
+        if (withNotice) islandPreview.notice(sample, "Contoh aplikasi", "Sisa 12 menit sampai batas harian");
+        else islandPreview.show(sample);
+    }
+
+    private void addPinCard() {
+        boolean hasPin = AppLimitStore.hasPin(this);
+        LinearLayout card = card();
+        addSectionLabel(card, "PIN PENGATURAN");
+        card.addView(text(hasPin
+            ? "PIN diminta sebelum melepas aplikasi, melonggarkan batas, menghentikan monitoring, atau memakai buka darurat."
+            : "Tanpa PIN, batas bisa dilonggarkan kapan saja. Pasang PIN, atau minta orang lain yang membuatnya.",
+            12, MUTED, false));
+        TextView forgot = text("PIN yang lupa tidak bisa dipulihkan. Satu-satunya jalan adalah menghapus data aplikasi.", 11, 0xFFFCD34D, false);
+        LinearLayout.LayoutParams fp = wrap(); fp.topMargin = dp(8); card.addView(forgot, fp);
+        Button set = button(hasPin ? "Ganti PIN" : "Buat PIN");
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(48));
+        lp.topMargin = dp(12);
+        card.addView(set, lp);
+        set.setOnClickListener(v -> withPin(this::createPin));
+        if (hasPin) {
+            Button remove = button("Hapus PIN");
+            LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, dp(48));
+            rp.topMargin = dp(8);
+            card.addView(remove, rp);
+            remove.setOnClickListener(v -> withPin(() -> {
+                AppLimitStore.clearPin(this);
+                toast("PIN dihapus.");
+                render();
+            }));
+        }
+        pinCardView = card;
+        addCardToContent(card);
+    }
+
+    private interface OnToggle { void changed(boolean on); }
+
+    /** A checkbox that only changes after the PIN is accepted. */
+    private void addToggle(LinearLayout card, String label, boolean value, OnToggle action) {
+        CheckBox box = checkBox(label, value);
+        box.setOnClickListener(v -> {
+            boolean wanted = box.isChecked();
+            box.setChecked(value);
+            withPin(() -> action.changed(wanted));
+        });
+        card.addView(box, new LinearLayout.LayoutParams(-1, dp(48)));
+    }
+
+    private CheckBox checkBox(String label, boolean checked) {
+        CheckBox box = new CheckBox(this);
+        box.setText(label);
+        box.setTextColor(WHITE);
+        box.setTextSize(14);
+        box.setButtonTintList(new android.content.res.ColorStateList(
+            new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}},
+            new int[]{PURPLE, MUTED}));
+        box.setChecked(checked);
+        return box;
+    }
+
+    private static String minuteText(int minuteOfDay) {
+        return String.format(Locale.US, "%02d:%02d", minuteOfDay / 60, minuteOfDay % 60);
+    }
+
     private List<ResolveInfo> getLaunchableApps() {
+        if (launchableApps != null) return launchableApps;
         Intent intent = new Intent(Intent.ACTION_MAIN, null);
         intent.addCategory(Intent.CATEGORY_LAUNCHER);
         List<ResolveInfo> result = getPackageManager().queryIntentActivities(intent, 0);
@@ -632,6 +948,7 @@ public class MainActivity extends Activity {
                     b.loadLabel(getPackageManager()).toString());
             }
         });
+        launchableApps = filtered;
         return filtered;
     }
 

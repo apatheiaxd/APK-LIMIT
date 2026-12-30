@@ -1,11 +1,23 @@
 package com.apklimit.core;
 
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Test;
 import java.util.Calendar;
 import java.util.TimeZone;
 import static org.junit.Assert.*;
 
 public class WeeklyResetScheduleTest {
+    private TimeZone original;
+
+    // The schedule uses the device time zone; these cases are written in UTC.
+    @Before public void useUtc() {
+        original = TimeZone.getDefault();
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"));
+    }
+
+    @After public void restoreTimeZone() { TimeZone.setDefault(original); }
+
     @Test public void rejectsInvalidScheduleFields() {
         assertFalse(WeeklyResetSchedule.isValid(0, 0, 0));
         assertFalse(WeeklyResetSchedule.isValid(8, 0, 0));

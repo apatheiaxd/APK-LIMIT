@@ -32,6 +32,10 @@ public class WeeklyResetReceiver extends BroadcastReceiver {
             context.sendBroadcast(completed);
         }
         scheduleNext(context);
+        if (Intent.ACTION_BOOT_COMPLETED.equals(action)
+                || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
+            AppMonitorService.resumeIfEnabled(context);
+        }
     }
 
     public static void scheduleNext(Context context) {
